@@ -1,6 +1,10 @@
 import io
 import logging
+import os
 from datetime import date
+
+from django.conf import settings
+from django.contrib.staticfiles import finders
 
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
@@ -48,6 +52,76 @@ def _validasi_bulan_tahun(bulan, tahun):
         return None
 
     return bulan, tahun
+
+
+def _link_callback(uri, rel):
+    """
+    xhtml2pdf tidak mengerti URL seperti /static/img/logo.jpeg, jadi harus
+    diterjemahkan ke lokasi file di disk. Tanpa ini gambar/logo di PDF kosong
+    ("Could not get image data from src attribute").
+    """
+    uri = (uri or '').strip()          # buang spasi nyasar di src="..."
+    static_url = settings.STATIC_URL or '/static/'
+
+    if uri.startswith(static_url):
+        relatif = uri[len(static_url):]
+
+        # Mode development: cari lewat STATICFILES_DIRS dan folder static tiap app.
+        path = finders.find(relatif)
+
+        # Mode produksi: file sudah dikumpulkan collectstatic ke STATIC_ROOT.
+        if not path and settings.STATIC_ROOT:
+            kandidat = os.path.join(settings.STATIC_ROOT, relatif)
+            if os.path.isfile(kandidat):
+                path = kandidat
+
+        if path:
+            return path
+
+    return uri
+
+
+def _susun_data_laporan(hasil):
+    """
+    Menyusun data laporan dari hasil SMART yang tersimpan.
+
+    Kolom kriteria diambil dari kriteria yang BENAR-BENAR dipakai saat SMART
+    diproses (dibaca dari detail_kriteria hasil), bukan dari kriteria aktif
+    saat ini. Jadi laporan lama tidak rusak kalau kriteria diubah/dinonaktifkan
+    setelah perhitungan.
+
+    Mengembalikan (hasil_matrix, hasil_ranking, daftar_kriteria, kode_terhitung).
+    """
+    kode_terhitung = {
+        d['kriteria_kode']
+        for h in hasil
+        for d in h['detail_kriteria']
+    }
+
+    daftar_kriteria = list(
+        Kriteria.objects
+        .filter(kode__in=kode_terhitung)
+        .order_by('urutan', 'kode')
+    )
+
+    # Bobot yang tampil di laporan = bobot saat perhitungan (ternormalisasi x 100),
+    # bukan bobot kriteria hari ini yang mungkin sudah diubah.
+    bobot_hitung = {}
+    for h in hasil:
+        for d in h['detail_kriteria']:
+            bobot_hitung.setdefault(d['kriteria_kode'], d['bobot_ternormalisasi'])
+    for k in daftar_kriteria:
+        w = bobot_hitung.get(k.kode)
+        k.bobot_laporan = round(w * 100, 2) if w is not None else None
+
+    for h in hasil:
+        detail_map = {d['kriteria_kode']: d for d in h['detail_kriteria']}
+        h['matrix'] = [detail_map.get(k.kode) for k in daftar_kriteria]
+
+    hasil_matrix = sorted(hasil, key=lambda h: h['nama'].lower())
+    hasil_ranking = sorted(hasil, key=lambda h: h['ranking'])
+
+    return hasil_matrix, hasil_ranking, daftar_kriteria, kode_terhitung
 
 
 @superuser_required
@@ -225,14 +299,20 @@ def laporan_detail(request, periode_id):
         messages.warning(request, f"Belum ada hasil SMART untuk {periode}. Proses dulu perhitungannya.")
         return redirect('smart_list')
 
-    daftar_kriteria = list(Kriteria.objects.filter(aktif=True).order_by('urutan', 'kode'))
+    hasil_matrix, hasil_ranking, daftar_kriteria, kode_terhitung = _susun_data_laporan(hasil)
 
-    for h in hasil:
-        detail_map = {d['kriteria_kode']: d for d in h['detail_kriteria']}
-        h['matrix'] = [detail_map.get(k.kode) for k in daftar_kriteria]
-
-    hasil_matrix = sorted(hasil, key=lambda h: h['nama'].lower())
-    hasil_ranking = sorted(hasil, key=lambda h: h['ranking'])
+    # Beri tahu admin kalau kriteria aktif sekarang sudah beda dari saat
+    # SMART diproses (laporan tetap memakai kriteria saat perhitungan).
+    kode_aktif = set(
+        Kriteria.objects.filter(aktif=True).values_list('kode', flat=True)
+    )
+    if kode_aktif != kode_terhitung:
+        messages.warning(
+            request,
+            f"Kriteria aktif saat ini berbeda dengan kriteria saat SMART {periode} "
+            f"diproses. Laporan ini memakai kriteria saat perhitungan. "
+            f"Proses ulang SMART jika ingin memakai kriteria terbaru."
+        )
 
     context = {
         'periode': periode,
@@ -252,14 +332,7 @@ def laporan_pdf(request, periode_id):
         messages.warning(request, f"Belum ada hasil SMART untuk {periode}.")
         return redirect('smart_list')
 
-    daftar_kriteria = list(Kriteria.objects.filter(aktif=True).order_by('urutan', 'kode'))
-
-    for h in hasil:
-        detail_map = {d['kriteria_kode']: d for d in h['detail_kriteria']}
-        h['matrix'] = [detail_map.get(k.kode) for k in daftar_kriteria]
-
-    hasil_matrix = sorted(hasil, key=lambda h: h['nama'].lower())
-    hasil_ranking = sorted(hasil, key=lambda h: h['ranking'])
+    hasil_matrix, hasil_ranking, daftar_kriteria, _ = _susun_data_laporan(hasil)
 
     html_string = render_to_string('admin_panel/laporan_pdf.html', {
         'periode': periode,
@@ -271,7 +344,9 @@ def laporan_pdf(request, periode_id):
     result = io.BytesIO()
 
     try:
-        pdf = pisa.pisaDocument(io.StringIO(html_string), result)
+        pdf = pisa.pisaDocument(
+            io.StringIO(html_string), result, link_callback=_link_callback
+        )
     except Exception:
         logger.exception("Gagal generate PDF laporan periode %s", periode)
         pdf = None

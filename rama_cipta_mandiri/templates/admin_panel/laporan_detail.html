@@ -23,7 +23,7 @@
             <span class="step-number">1</span>
             <div>
                 <h2>Bobot Kriteria</h2>
-                <p>Bobot masing-masing kriteria yang digunakan dalam perhitungan.</p>
+                <p>Bobot masing-masing kriteria saat perhitungan SMART diproses (sudah dinormalisasi ke total 100%).</p>
             </div>
         </div>
 
@@ -43,7 +43,7 @@
                         <td>{{ k.kode }}</td>
                         <td>{{ k.nama }}</td>
                         <td>{{ k.get_tipe_display }}</td>
-                        <td>{{ k.bobot }}</td>
+                        <td>{{ k.bobot_laporan|default_if_none:"-" }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

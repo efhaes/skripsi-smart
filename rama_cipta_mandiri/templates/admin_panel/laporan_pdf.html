@@ -168,7 +168,7 @@
     <table class="header-table">
         <tr>
             <td class="header-logo">
-                <img src="{% static "img/logo-rcm.jpeg" %} " alt="Logo RCM">
+                <img src="{% static "img/logo-rcm.jpeg" %}" alt="Logo RCM">
             </td>
             <td class="header-title">
                 <h1>LAPORAN PERHITUNGAN METODE SMART</h1>
@@ -201,7 +201,7 @@
                 <td>{{ k.kode }}</td>
                 <td class="left">{{ k.nama }}</td>
                 <td>{{ k.get_tipe_display }}</td>
-                <td>{{ k.bobot }}</td>
+                <td>{{ k.bobot_laporan|default_if_none:"-" }}</td>
             </tr>
             {% endfor %}
         </tbody>

@@ -16,8 +16,15 @@ Alur:
   6. Ranking & predikat
   7. Simpan ke DB: Utility, PerhitunganSmart, HasilSmart
 
+Alternatif yang ikut dihitung (lihat get_alternatif_dinilai):
+  - karyawan yang AKTIF, atau
+  - karyawan yang sudah NONAKTIF tetapi sudah punya penilaian pada periode itu
+    (dinilai sebelum dinonaktifkan, jadi riwayatnya tetap utuh).
+  Karyawan nonaktif yang belum pernah dinilai pada periode itu tidak wajib
+  dinilai dan tidak memblokir proses SMART.
+
 Penggunaan:
-  from apps.spk.smart import SmartCalculator
+  from rama_cipta_mandiri.spk import SmartCalculator
   calc = SmartCalculator(periode_id=1)
   hasil = calc.hitung()        # hitung + simpan ke DB
   tabel = calc.get_tabel()     # ambil hasil sebagai dict (tanpa simpan)
@@ -25,7 +32,7 @@ Penggunaan:
 """
 
 from django.db import transaction
-from django.db.models import Max, Min
+from django.db.models import Exists, OuterRef, Prefetch, Q
 
 from rama_cipta_mandiri.models import Kriteria, Alternatif, Penilaian , Utility, PerhitunganSmart, HasilSmart, Periode
 
@@ -46,6 +53,25 @@ def get_predikat(nilai: float) -> str:
         if batas_bawah <= nilai <= batas_atas:
             return label
     return 'Sangat Kurang'
+
+
+def get_alternatif_dinilai(periode_id: int):
+    """
+    Alternatif yang WAJIB dinilai / ikut dihitung pada sebuah periode:
+    karyawan aktif, atau karyawan nonaktif yang sudah punya penilaian
+    pada periode tersebut.
+
+    Dipakai oleh SmartCalculator dan sebaiknya juga oleh
+    cek_kelengkapan_penilaian() supaya aturannya sama di mana-mana.
+    """
+    sudah_dinilai = Penilaian.objects.filter(alternatif=OuterRef('pk'))
+
+    return (
+        Alternatif.objects
+        .filter(periode_id=periode_id)
+        .annotate(sudah_dinilai=Exists(sudah_dinilai))
+        .filter(Q(karyawan__aktif=True) | Q(sudah_dinilai=True))
+    )
 
 
 # ============================================================
@@ -114,7 +140,9 @@ class SmartCalculator:
     # ----------------------------------------------------------
 
     def _validasi(self):
-        if not Alternatif.objects.filter(periode_id=self.periode_id).exists():
+        alternatif_qs = get_alternatif_dinilai(self.periode_id)
+
+        if not alternatif_qs.exists():
             raise ValueError("Tidak ada alternatif pada periode ini.")
 
         kriteria_aktif = Kriteria.objects.filter(aktif=True)
@@ -129,18 +157,18 @@ class SmartCalculator:
             raise ValueError(
                 f"Total bobot kriteria = {total_bobot:.2f}%. Harus 100%."
             )
-        
+
         # Validasi kelengkapan penilaian total
         kriteria_ids = set(k.id for k in kriteria_aktif)
         total_kriteria = len(kriteria_ids)
-        total_alternatif = Alternatif.objects.filter(periode_id=self.periode_id).count()
+        total_alternatif = alternatif_qs.count()
         expected = total_alternatif * total_kriteria
-        
+
         actual = Penilaian.objects.filter(
-            alternatif__periode_id=self.periode_id,
+            alternatif__in=alternatif_qs,
             kriteria__aktif=True
         ).count()
-        
+
         if actual != expected:
             periode = Periode.objects.get(id=self.periode_id)
             raise ValueError(
@@ -155,16 +183,22 @@ class SmartCalculator:
     def _load_data(self):
         self._kriteria = list(Kriteria.objects.filter(aktif=True).order_by('urutan', 'kode'))
         self._alternatif = list(
-            Alternatif.objects
-            .filter(periode_id=self.periode_id)
+            get_alternatif_dinilai(self.periode_id)
             .select_related('karyawan')
             .order_by('kode')
         )
 
+        # Reset supaya satu instance aman dipakai berulang kali.
+        self._matrix = {}
+        self._utility_matrix = {}
+        self._bobot_norm = {}
+        self._total_nilai = {}
+        self._detail = {}
+
         # Bangun matrix nilai raw: {alt_id: {kriteria_id: nilai_raw}}
         penilaian_qs = (
             Penilaian.objects
-            .filter(alternatif__periode_id=self.periode_id)
+            .filter(alternatif__in=[a.id for a in self._alternatif])
             .values('alternatif_id', 'kriteria_id', 'nilai_raw')
         )
 
@@ -387,12 +421,19 @@ def get_hasil_dari_db(periode_id: int) -> list[dict]:
         .select_related(
             'alternatif',
             'alternatif__karyawan',
-            'alternatif__karyawan__user',
         )
         .prefetch_related(
-            'alternatif__perhitungan',
-            'alternatif__perhitungan__kriteria',
-            'alternatif__penilaian',   # <-- tambahan: buat ambil nilai_raw asli
+            # Urutan kriteria dibuat tetap (urutan, kode), tidak bergantung
+            # pada urutan insert di database.
+            Prefetch(
+                'alternatif__perhitungan',
+                queryset=(
+                    PerhitunganSmart.objects
+                    .select_related('kriteria')
+                    .order_by('kriteria__urutan', 'kriteria__kode')
+                ),
+            ),
+            'alternatif__penilaian',   # buat ambil nilai_raw asli
         )
         .order_by('ranking', 'alternatif__karyawan__nama')
     )
@@ -411,7 +452,7 @@ def get_hasil_dari_db(periode_id: int) -> list[dict]:
                 'kriteria_kode': p.kriteria.kode,
                 'kriteria_nama': p.kriteria.nama,
                 'bobot_ternormalisasi': p.bobot_ternormalisasi,
-                'nilai_raw': nilai_raw_map.get(p.kriteria_id),   # <-- ditambahkan
+                'nilai_raw': nilai_raw_map.get(p.kriteria_id),
                 'nilai_utility': p.nilai_utility,
                 'nilai_akhir_kriteria': p.nilai_akhir_kriteria,
             })

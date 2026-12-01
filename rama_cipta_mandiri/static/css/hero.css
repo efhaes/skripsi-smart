@@ -1,0 +1,158 @@
+/* =========================================================
+   HERO DASHBOARD (admin & karyawan)
+   Ganti nilai di :root kalau project kamu sudah punya variabel warna.
+========================================================= */
+:root {
+    --hero-navy: #0b1f5c;
+    --hero-blue: #1d3fae;
+    --hero-text: #46516d;
+    --hero-border: #e3e8f4;
+    --hero-chip-bg: #eef3ff;
+    --hero-chip-border: #d5e0fb;
+}
+
+/* 2 kolom (teks | foto), tidak wrap sampai layar < 1024px */
+.hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    overflow: hidden;
+    min-height: 200px;
+    margin-bottom: 20px;
+    background: #fff;
+    border: 1px solid var(--hero-border);
+    border-radius: 16px;
+}
+
+/* ---------- teks ---------- */
+.hero-body {
+    position: relative;
+    z-index: 1;
+    box-sizing: border-box;
+    padding: 28px 36px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+}
+
+.hero-eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--hero-blue);
+}
+
+.hero-body h1 {
+    margin: 0;
+    font-size: 28px;
+    line-height: 1.15;
+    font-weight: 700;
+    color: var(--hero-navy);
+}
+
+.hero-body p {
+    margin: 0;
+    max-width: 420px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--hero-text);
+}
+
+.hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 4px;
+}
+
+.hero-period {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: var(--hero-chip-bg);
+    border: 1px solid var(--hero-chip-border);
+}
+
+.hero-period span {
+    font-size: 11px;
+    color: var(--hero-text);
+}
+
+.hero-period strong {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--hero-navy);
+}
+
+.hero-cta {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 16px;
+    border-radius: 10px;
+    background: var(--hero-blue);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.15s ease;
+}
+
+.hero-cta:hover {
+    background: var(--hero-navy);
+}
+
+/* ---------- foto ---------- */
+.hero-media {
+    position: relative;
+    min-height: 200px;
+}
+
+.hero-media img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 46%; /* geser angka ini kalau logo RCM kurang pas */
+}
+
+/* fade putih di sisi kiri + tint navy tipis */
+.hero-media::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+        linear-gradient(90deg, #fff 0%, rgba(255, 255, 255, 0) 38%),
+        rgba(8, 24, 74, 0.18);
+}
+
+/* ---------- layar sempit: foto turun ke bawah teks ---------- */
+@media (max-width: 1024px) {
+    .hero {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .hero-body {
+        padding: 24px 22px;
+    }
+
+    .hero-body h1 {
+        font-size: 24px;
+    }
+
+    .hero-media {
+        min-height: 160px;
+    }
+
+    /* fade pindah ke atas foto karena foto ada di bawah teks */
+    .hero-media::after {
+        background:
+            linear-gradient(180deg, #fff 0%, rgba(255, 255, 255, 0) 45%),
+            rgba(8, 24, 74, 0.18);
+    }
+}

@@ -20,7 +20,10 @@ from ...models import (
     PerhitunganSmart,
 )
 from ...spk import get_or_create_periode, get_periode_if_exists
-from ..absensi_matching import cari_subkriteria_untuk_nilai
+from ..absensi_matching import (
+    cari_subkriteria_untuk_nilai,
+    is_kriteria_otomatis_absensi,
+)
 
 KARYAWAN_PER_HALAMAN = 100
 NAMA_HARI = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min']
@@ -29,16 +32,38 @@ NAMA_HARI = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min']
 # ============================================================
 # HELPER
 # ============================================================
+def _ambil_param(request, nama, default=None):
+    """
+    Saat POST, baca dari isi form (hidden input) dulu supaya data yang
+    disimpan pasti sama dengan yang tampil di halaman. Kalau tidak ada,
+    jatuh ke query string.
+    """
+    if request.method == 'POST':
+        nilai = request.POST.get(nama)
+        if nilai not in (None, ''):
+            return nilai
+
+    return request.GET.get(nama, default)
+
+
 def _ambil_bulan_tahun(request):
     """
-    Membaca ?bulan= dan ?tahun= dari URL.
+    Membaca bulan & tahun (lihat _ambil_param).
     Mengembalikan (bulan, tahun), atau None kalau nilainya tidak valid.
+
+    Saat POST (simpan), bulan & tahun WAJIB dikirim eksplisit. Tanpa itu
+    data bisa tersimpan diam-diam ke bulan ini.
     """
     hari_ini = date.today()
+    mentah_bulan = _ambil_param(request, 'bulan')
+    mentah_tahun = _ambil_param(request, 'tahun')
+
+    if request.method == 'POST' and (mentah_bulan is None or mentah_tahun is None):
+        return None
 
     try:
-        bulan = int(request.GET.get('bulan', hari_ini.month))
-        tahun = int(request.GET.get('tahun', hari_ini.year))
+        bulan = int(mentah_bulan if mentah_bulan is not None else hari_ini.month)
+        tahun = int(mentah_tahun if mentah_tahun is not None else hari_ini.year)
     except (TypeError, ValueError):
         return None
 
@@ -49,6 +74,36 @@ def _ambil_bulan_tahun(request):
         return None
 
     return bulan, tahun
+
+
+def _ambil_halaman(request):
+    """Nomor halaman sebagai integer >= 1 (default 1)."""
+    try:
+        halaman = int(_ambil_param(request, 'page', 1))
+    except (TypeError, ValueError):
+        return 1
+
+    return halaman if halaman >= 1 else 1
+
+
+def _cari_sub_absensi(kriteria, data_absensi):
+    """
+    Cari sub kriteria Kehadiran berdasarkan JUMLAH HARI HADIR.
+
+    Range di master Sub Kriteria Kehadiran (mis. 25-31 = Sangat Baik,
+    0-4 = Sangat Kurang) adalah jumlah hari hadir, jadi yang dicocokkan
+    harus jumlah_hadir, BUKAN jumlah_tidak_hadir.
+
+    Satu-satunya tempat pencocokan C1 dilakukan, supaya tampilan,
+    validasi, dan penyimpanan selalu memakai dasar yang sama.
+    """
+    if not data_absensi['sudah_diisi']:
+        return None
+
+    return cari_subkriteria_untuk_nilai(
+        kriteria,
+        data_absensi['jumlah_hadir']
+    )
 
 
 # ============================================================
@@ -64,11 +119,18 @@ def absensi_bulanan(request):
     hasil_parse = _ambil_bulan_tahun(request)
 
     if hasil_parse is None:
-        messages.error(request, 'Bulan atau tahun tidak valid.')
+        if request.method == 'POST':
+            messages.error(
+                request,
+                'Periode absensi tidak terbaca. Muat ulang halaman, '
+                'lalu simpan lagi.'
+            )
+        else:
+            messages.error(request, 'Bulan atau tahun tidak valid.')
         return redirect('absensi_bulanan')
 
     bulan, tahun = hasil_parse
-    page_number = request.GET.get('page', 1)
+    page_number = _ambil_halaman(request)
 
     # GET hanya mencari periode yang sudah ada.
     periode = get_periode_if_exists(bulan, tahun)
@@ -98,8 +160,6 @@ def absensi_bulanan(request):
     # POST — SIMPAN ABSENSI
     # ========================================================
     if request.method == 'POST':
-        posted_page = request.POST.get('page', page_number)
-
         with transaction.atomic():
             # Periode baru dibuat hanya ketika admin menyimpan absensi.
             if not periode:
@@ -135,9 +195,10 @@ def absensi_bulanan(request):
                         }
                     )
 
+        # page_obj.number = halaman yang BENAR-BENAR disimpan.
         messages.success(
             request,
-            f"Absensi {periode} (halaman {posted_page}) "
+            f"Absensi {periode} (halaman {page_obj.number}) "
             f"berhasil disimpan."
         )
 
@@ -155,7 +216,7 @@ def absensi_bulanan(request):
             f"{request.path}"
             f"?bulan={bulan}"
             f"&tahun={tahun}"
-            f"&page={posted_page}"
+            f"&page={page_obj.number}"
         )
 
     # ========================================================
@@ -354,7 +415,7 @@ def penilaian_form(request, periode_id=None):
     # KARYAWAN + PAGINATION
     # ============================================================
     semua_karyawan = Karyawan.objects.filter(aktif=True).order_by('nama', 'id')
-    page_number = request.GET.get('page', 1)
+    page_number = _ambil_halaman(request)
 
     paginator = Paginator(semua_karyawan, KARYAWAN_PER_HALAMAN)
     page_obj = paginator.get_page(page_number)
@@ -405,10 +466,112 @@ def penilaian_form(request, periode_id=None):
         }
 
     # ============================================================
+    # SUSUN MATRIX KARYAWAN × KRITERIA
+    # data_post=None  -> isi dari penilaian yang tersimpan (GET)
+    # data_post=POST  -> isi dari input terakhir admin (validasi gagal),
+    #                    supaya isian tidak hilang
+    # ============================================================
+    def susun_rows(data_post=None):
+        existing = {}
+
+        if data_post is None:
+            existing = {
+                (penilaian.alternatif.karyawan_id, penilaian.kriteria_id): penilaian
+                for penilaian in Penilaian.objects.filter(
+                    alternatif__periode=periode,
+                    alternatif__karyawan__in=karyawan_halaman_ini
+                ).select_related(
+                    'alternatif',
+                    'alternatif__karyawan',
+                    'kriteria',
+                    'subkriteria'
+                )
+            }
+
+        rows = []
+
+        for karyawan in karyawan_halaman_ini:
+            alternatif = alternatif_map.get(karyawan.id)
+            cells = []
+
+            for kriteria in daftar_kriteria:
+                # Kriteria otomatis dari absensi
+                if is_kriteria_otomatis_absensi(kriteria):
+                    data_absensi = get_data_absensi(alternatif)
+
+                    if not data_absensi['sudah_diisi']:
+                        cells.append({
+                            'kriteria': kriteria,
+                            'otomatis': True,
+                            'ada_data_absensi': False,
+                            'ada_data': False,
+                            'jumlah_hadir': None,
+                            'jumlah_tidak_hadir': None,
+                            'jumlah_hari_kerja': jumlah_hari_kerja,
+                            'subkriteria_nama': None,
+                            'nilai': None,
+                        })
+                        continue
+
+                    sub_otomatis = _cari_sub_absensi(kriteria, data_absensi)
+
+                    cells.append({
+                        'kriteria': kriteria,
+                        'otomatis': True,
+                        'ada_data_absensi': True,
+                        'ada_data': sub_otomatis is not None,
+                        'jumlah_hadir': data_absensi['jumlah_hadir'],
+                        'jumlah_tidak_hadir': data_absensi['jumlah_tidak_hadir'],
+                        'jumlah_hari_kerja': jumlah_hari_kerja,
+                        'subkriteria_nama': sub_otomatis.nama if sub_otomatis else None,
+                        'nilai': sub_otomatis.nilai if sub_otomatis else None,
+                    })
+                    continue
+
+                # Kriteria manual
+                field_name = f'nilai_{karyawan.id}_{kriteria.id}'
+
+                if data_post is not None:
+                    mentah = data_post.get(field_name, '')
+                    selected_id = int(mentah) if mentah.isdigit() else None
+                else:
+                    penilaian_ada = existing.get((karyawan.id, kriteria.id))
+                    selected_id = (
+                        penilaian_ada.subkriteria_id if penilaian_ada else None
+                    )
+
+                cells.append({
+                    'kriteria': kriteria,
+                    'otomatis': False,
+                    'field_name': field_name,
+                    'opsi': kriteria.subkriteria.all(),
+                    'selected_id': selected_id,
+                })
+
+            rows.append({
+                'karyawan': karyawan,
+                'cells': cells,
+            })
+
+        return rows
+
+    def bangun_context(rows):
+        return {
+            'periode': periode,
+            'daftar_bulan': list(enumerate(Periode.BULAN_LABEL))[1:],
+            'bulan_dipilih': periode.bulan,
+            'tahun_dipilih': periode.tahun,
+            'daftar_tahun': range(hari_ini.year - 2, hari_ini.year + 2),
+            'daftar_kriteria': daftar_kriteria,
+            'jumlah_hari_kerja': jumlah_hari_kerja,
+            'rows': rows,
+            'page_obj': page_obj,
+        }
+
+    # ============================================================
     # POST - SIMPAN PENILAIAN
     # ============================================================
     if request.method == 'POST':
-        posted_page = request.POST.get('page', page_number)
         errors = []
 
         # Validasi seluruh input sebelum menyimpan
@@ -416,10 +579,8 @@ def penilaian_form(request, periode_id=None):
             alternatif = alternatif_map.get(karyawan.id)
 
             for kriteria in daftar_kriteria:
-                kode = str(kriteria.kode).strip().upper()
-
-                # C1 otomatis dari absensi
-                if kode == 'C1':
+                # Kriteria otomatis dari absensi
+                if is_kriteria_otomatis_absensi(kriteria):
                     data_absensi = get_data_absensi(alternatif)
 
                     if not data_absensi['sudah_diisi']:
@@ -428,19 +589,18 @@ def penilaian_form(request, periode_id=None):
                         )
                         continue
 
-                    sub_otomatis = cari_subkriteria_untuk_nilai(
-                        kriteria,
-                        data_absensi['jumlah_tidak_hadir']
-                    )
+                    sub_otomatis = _cari_sub_absensi(kriteria, data_absensi)
 
                     if not sub_otomatis:
                         errors.append(
-                            f'Nilai absensi {karyawan.nama} tidak memiliki sub kriteria yang sesuai.'
+                            f'Kehadiran {karyawan.nama} '
+                            f'({data_absensi["jumlah_hadir"]} hari hadir) '
+                            f'tidak masuk range sub kriteria mana pun.'
                         )
 
                     continue
 
-                # C2-C5 manual
+                # Kriteria manual
                 field_name = f'nilai_{karyawan.id}_{kriteria.id}'
                 subkriteria_id = request.POST.get(field_name)
 
@@ -474,7 +634,12 @@ def penilaian_form(request, periode_id=None):
                     f'Dan {len(errors) - 3} lainnya.'
                 )
 
-            return redirect(f'{request.path}?page={posted_page}')
+            # Render ulang (bukan redirect) supaya isian admin tidak hilang.
+            return render(
+                request,
+                'admin_panel/penilaian_form.html',
+                bangun_context(susun_rows(request.POST))
+            )
 
         # ========================================================
         # SIMPAN SETELAH SEMUA DATA VALID
@@ -487,16 +652,10 @@ def penilaian_form(request, periode_id=None):
                 )
 
                 for kriteria in daftar_kriteria:
-                    kode = str(kriteria.kode).strip().upper()
-
-                    # C1 otomatis dari absensi
-                    if kode == 'C1':
+                    # Kriteria otomatis dari absensi
+                    if is_kriteria_otomatis_absensi(kriteria):
                         data_absensi = get_data_absensi(alternatif)
-
-                        sub_otomatis = cari_subkriteria_untuk_nilai(
-                            kriteria,
-                            data_absensi['jumlah_tidak_hadir']
-                        )
+                        sub_otomatis = _cari_sub_absensi(kriteria, data_absensi)
 
                         Penilaian.objects.update_or_create(
                             alternatif=alternatif,
@@ -508,7 +667,7 @@ def penilaian_form(request, periode_id=None):
                         )
                         continue
 
-                    # C2-C5 manual
+                    # Kriteria manual
                     field_name = f'nilai_{karyawan.id}_{kriteria.id}'
                     subkriteria_id = request.POST.get(field_name)
 
@@ -539,99 +698,16 @@ def penilaian_form(request, periode_id=None):
                 f'Proses ulang SMART agar hasilnya diperbarui.'
             )
 
-        return redirect(f'{request.path}?page={posted_page}')
+        return redirect(f'{request.path}?page={page_obj.number}')
 
     # ============================================================
-    # GET - PENILAIAN YANG SUDAH TERSIMPAN
+    # GET - TAMPILKAN FORM
     # ============================================================
-    existing = {
-        (penilaian.alternatif.karyawan_id, penilaian.kriteria_id): penilaian
-        for penilaian in Penilaian.objects.filter(
-            alternatif__periode=periode,
-            alternatif__karyawan__in=karyawan_halaman_ini
-        ).select_related(
-            'alternatif',
-            'alternatif__karyawan',
-            'kriteria',
-            'subkriteria'
-        )
-    }
-
-    # ============================================================
-    # SUSUN MATRIX KARYAWAN × KRITERIA
-    # ============================================================
-    rows = []
-
-    for karyawan in karyawan_halaman_ini:
-        alternatif = alternatif_map.get(karyawan.id)
-        cells = []
-
-        for kriteria in daftar_kriteria:
-            kode = str(kriteria.kode).strip().upper()
-            penilaian_ada = existing.get((karyawan.id, kriteria.id))
-
-            # C1 otomatis dari absensi
-            if kode == 'C1':
-                data_absensi = get_data_absensi(alternatif)
-
-                if not data_absensi['sudah_diisi']:
-                    cells.append({
-                        'kriteria': kriteria,
-                        'otomatis': True,
-                        'ada_data_absensi': False,
-                        'ada_data': False,
-                        'jumlah_hadir': None,
-                        'jumlah_tidak_hadir': None,
-                        'subkriteria_nama': None,
-                        'nilai': None,
-                    })
-                    continue
-
-                jumlah_tidak_hadir = data_absensi['jumlah_tidak_hadir']
-
-                sub_otomatis = cari_subkriteria_untuk_nilai(
-                    kriteria,
-                    jumlah_tidak_hadir
-                )
-
-                cells.append({
-                    'kriteria': kriteria,
-                    'otomatis': True,
-                    'ada_data_absensi': True,
-                    'ada_data': sub_otomatis is not None,
-                    'jumlah_hadir': data_absensi['jumlah_hadir'],
-                    'jumlah_tidak_hadir': jumlah_tidak_hadir,
-                    'subkriteria_nama': sub_otomatis.nama if sub_otomatis else None,
-                    'nilai': sub_otomatis.nilai if sub_otomatis else None,
-                })
-                continue
-
-            # C2-C5 manual
-            cells.append({
-                'kriteria': kriteria,
-                'otomatis': False,
-                'field_name': f'nilai_{karyawan.id}_{kriteria.id}',
-                'opsi': kriteria.subkriteria.all(),
-                'selected_id': penilaian_ada.subkriteria_id if penilaian_ada else None,
-            })
-
-        rows.append({
-            'karyawan': karyawan,
-            'cells': cells,
-        })
-
-    context = {
-        'periode': periode,
-        'daftar_bulan': list(enumerate(Periode.BULAN_LABEL))[1:],
-        'bulan_dipilih': periode.bulan,
-        'tahun_dipilih': periode.tahun,
-        'daftar_tahun': range(hari_ini.year - 2, hari_ini.year + 2),
-        'daftar_kriteria': daftar_kriteria,
-        'rows': rows,
-        'page_obj': page_obj,
-    }
-
-    return render(request, 'admin_panel/penilaian_form.html', context)
+    return render(
+        request,
+        'admin_panel/penilaian_form.html',
+        bangun_context(susun_rows())
+    )
 
 
 # ===========================================================================

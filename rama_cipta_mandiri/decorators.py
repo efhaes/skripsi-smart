@@ -24,7 +24,10 @@ def superuser_required(view_func):
 def karyawan_required(view_func):
     """
     Hanya user non-superuser yang terhubung dengan profil
-    Karyawan yang dapat mengakses portal karyawan.
+    Karyawan AKTIF yang dapat mengakses portal karyawan.
+
+    Karyawan yang sudah dinonaktifkan langsung kehilangan akses, termasuk
+    yang sesi loginnya masih berjalan atau akun lamanya belum ikut nonaktif.
     """
     @wraps(view_func)
     @login_required
@@ -34,9 +37,17 @@ def karyawan_required(view_func):
                 "Halaman ini khusus untuk karyawan."
             )
 
-        if not hasattr(request.user, 'karyawan'):
+        # getattr dengan default aman untuk relasi OneToOne yang belum ada.
+        karyawan = getattr(request.user, 'karyawan', None)
+
+        if karyawan is None:
             raise PermissionDenied(
                 "Akun ini tidak terhubung ke profil karyawan."
+            )
+
+        if not karyawan.aktif:
+            raise PermissionDenied(
+                "Akun karyawan ini sudah tidak aktif."
             )
 
         return view_func(request, *args, **kwargs)

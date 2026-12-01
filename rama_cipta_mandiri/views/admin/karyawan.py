@@ -2,7 +2,6 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.contrib.auth.models import User
 from django.db import transaction, IntegrityError
-from django.db.models import ProtectedError
 
 from ...decorators import superuser_required
 from ...models import Karyawan
@@ -10,6 +9,7 @@ from ...forms import KaryawanForm
 
 # ============================================================
 # CRUD KARYAWAN (+ AKUN LOGIN)
+# Karyawan tidak pernah dihapus permanen, hanya dinonaktifkan.
 # ============================================================
 
 
@@ -68,6 +68,10 @@ def karyawan_create(request):
                             karyawan.user = user
 
                         karyawan.save()
+
+                        # Karyawan yang dibuat dalam keadaan nonaktif
+                        # tidak boleh punya akun login yang aktif.
+                        karyawan.sinkronkan_akun_login()
                 except IntegrityError:
                     messages.error(
                         request,
@@ -99,6 +103,9 @@ def karyawan_update(request, pk):
                 username = form.cleaned_data.get('username')
                 password = form.cleaned_data.get('password')
 
+                # Status aktif benar-benar diubah admin pada edit ini?
+                aktif_berubah = 'aktif' in form.changed_data
+
                 try:
                     with transaction.atomic():
                         karyawan = form.save(commit=False)
@@ -117,6 +124,12 @@ def karyawan_update(request, pk):
                                 karyawan.user = user
 
                         karyawan.save()
+
+                        # Nonaktif -> akun ikut nonaktif. Diaktifkan lagi -> akun
+                        # ikut aktif (hanya kalau admin memang baru mengaktifkannya).
+                        karyawan.sinkronkan_akun_login(
+                            aktifkan_kembali=aktif_berubah and karyawan.aktif
+                        )
                 except IntegrityError:
                     messages.error(
                         request,
@@ -140,32 +153,32 @@ def karyawan_update(request, pk):
 
 @superuser_required
 def karyawan_delete(request, pk):
+    """
+    TIDAK menghapus data. Karyawan hanya dinonaktifkan supaya riwayat absensi,
+    penilaian, dan hasil SMART tetap utuh. Nama view dan URL sengaja
+    dipertahankan agar urls.py dan template lama tetap jalan.
+
+    Untuk mengaktifkan lagi: edit karyawan lalu centang "Aktif".
+    """
     karyawan = get_object_or_404(Karyawan, pk=pk)
 
     if request.method != 'POST':
         return redirect('karyawan_list')
 
-    if karyawan.alternatif_set.exists():
-        messages.error(
-            request,
-            "Karyawan ini sudah memiliki data absensi atau penilaian. Karyawan tidak dapat dihapus, silakan nonaktifkan saja."
-        )
+    if not karyawan.aktif:
+        messages.warning(request, f"{karyawan.nama} sudah nonaktif.")
         return redirect('karyawan_list')
 
-    try:
-        with transaction.atomic():
-            user = karyawan.user if karyawan.user_id else None
-            karyawan.delete()
+    with transaction.atomic():
+        karyawan.nonaktifkan()
 
-            # Akun superuser tidak ikut dihapus supaya admin tidak terkunci.
-            if user and not user.is_superuser:
-                user.delete()
-    except (ProtectedError, IntegrityError):
-        messages.error(
-            request,
-            "Karyawan tidak dapat dihapus karena masih terhubung dengan data lain. Silakan nonaktifkan saja."
-        )
-        return redirect('karyawan_list')
+    pesan = (
+        f"Karyawan {karyawan.nama} dinonaktifkan. "
+        f"Data absensi dan penilaian tetap tersimpan."
+    )
 
-    messages.success(request, "Karyawan berhasil dihapus.")
+    if karyawan.user_id and not karyawan.user.is_superuser:
+        pesan += " Akun login ikut dinonaktifkan."
+
+    messages.success(request, pesan)
     return redirect('karyawan_list')

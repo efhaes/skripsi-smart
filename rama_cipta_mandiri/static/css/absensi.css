@@ -111,6 +111,11 @@
     overflow-x: auto;
     overflow-y: auto;
 
+    /* Kolom nama sticky selebar 190px + gap 0; saat pindah fokus/scroll ke
+       checkbox, browser tidak menyisakan sel di bawah kolom nama. */
+    scroll-padding-left: 190px;
+    scroll-snap-type: x mandatory;
+
     scrollbar-width: thin;
     scrollbar-color: #CBD5E1 transparent;
 }
@@ -214,6 +219,7 @@
    ========================================================= */
 
 .absensi-table thead th.col-tanggal {
+    scroll-snap-align: start;
     position: sticky;
     top: 0;
     z-index: 10;
@@ -320,16 +326,19 @@
    GAP THEAD & TBODY
    ========================================================= */
 
-/* Beri ruang sebelum baris karyawan pertama */
-.absensi-table tbody::before {
-    content: "";
-    display: table-row;
-    height: 10px;
+/* Beri ruang sebelum baris karyawan pertama.
+   Pakai border di sel baris pertama (bukan pseudo-row ::before) supaya
+   strip gap ikut sticky bersama kolom nama dan tidak "terpotong" saat scroll. */
+.absensi-table tbody tr:first-child td:not(.empty-row) {
+    border-top: 10px solid var(--surface);
 }
 
-/* Hilangkan garis pada area gap */
-.absensi-table tbody::before {
-    background: var(--surface);
+.absensi-table tbody tr:first-child td.col-nama {
+    height: 62px;
+}
+
+.absensi-table tbody tr:first-child td.attendance-cell {
+    height: 62px;
 }
 
 /* =========================================================

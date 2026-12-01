@@ -1,14 +1,30 @@
 from django.db import models
+from django.db.models import ProtectedError
 from django.contrib.auth.models import User
 
 # ============================================================
 # MASTER DATA
 # ============================================================
 
+PESAN_KARYAWAN_TIDAK_BOLEH_DIHAPUS = (
+    "Karyawan tidak boleh dihapus permanen karena absensi, penilaian, dan hasil "
+    "SMART-nya menjadi bagian dari riwayat periode. Nonaktifkan saja (aktif = False)."
+)
+
+
+class KaryawanQuerySet(models.QuerySet):
+    def delete(self):
+        # Menutup jalur hapus massal: Karyawan.objects.filter(...).delete()
+        # dan aksi "delete selected" di Django admin.
+        raise ProtectedError(PESAN_KARYAWAN_TIDAK_BOLEH_DIHAPUS, [])
+
+
 class Karyawan(models.Model):
     """
     Profil karyawan (data master), terpisah dari User (akun login)
     dan dari Alternatif (data yang dinilai per periode).
+
+    Karyawan TIDAK PERNAH dihapus. Untuk "menghapus", pakai nonaktifkan().
     """
     JABATAN_CHOICES = [
         ('kabag_ga_personalia', 'Kabag. GA dan Personalia'),
@@ -22,11 +38,15 @@ class Karyawan(models.Model):
         ('operator', 'Operator'),
     ]
 
-    user = models.OneToOneField(User, on_delete=models.CASCADE, null=True, blank=True)
+    # PROTECT: menghapus akun User tidak boleh ikut menghapus Karyawan
+    # (dan seluruh riwayatnya lewat cascade).
+    user = models.OneToOneField(User, on_delete=models.PROTECT, null=True, blank=True)
     nama = models.CharField(max_length=100)
     jabatan = models.CharField(max_length=30, choices=JABATAN_CHOICES, blank=True)
     aktif = models.BooleanField(default=True)
     tanggal_masuk = models.DateField(null=True, blank=True)
+
+    objects = KaryawanQuerySet.as_manager()
 
     class Meta:
         verbose_name = "Karyawan"
@@ -35,6 +55,40 @@ class Karyawan(models.Model):
 
     def __str__(self):
         return self.nama
+
+    def delete(self, *args, **kwargs):
+        raise ProtectedError(PESAN_KARYAWAN_TIDAK_BOLEH_DIHAPUS, [self])
+
+    def sinkronkan_akun_login(self, aktifkan_kembali=False):
+        """
+        Samakan status akun login dengan status karyawan.
+
+        - Karyawan nonaktif  -> akun login dinonaktifkan (sesi yang sedang
+          berjalan otomatis tidak berlaku lagi).
+        - Karyawan aktif     -> akun BARU diaktifkan lagi hanya kalau
+          aktifkan_kembali=True (yaitu saat admin memang baru mengaktifkan
+          karyawan ini). Akun yang sengaja dimatikan lewat Django admin tidak
+          ikut hidup lagi hanya karena profil karyawan diedit.
+        - Akun superuser tidak pernah disentuh supaya admin tidak terkunci.
+        """
+        user = self.user if self.user_id else None
+
+        if user is None or user.is_superuser:
+            return
+
+        if not self.aktif:
+            if user.is_active:
+                user.is_active = False
+                user.save(update_fields=['is_active'])
+        elif aktifkan_kembali and not user.is_active:
+            user.is_active = True
+            user.save(update_fields=['is_active'])
+
+    def nonaktifkan(self):
+        """Pengganti hapus: data tetap utuh, karyawan & akun loginnya nonaktif."""
+        self.aktif = False
+        self.save(update_fields=['aktif'])
+        self.sinkronkan_akun_login()
 
 
 class Kriteria(models.Model):
@@ -105,7 +159,8 @@ class Alternatif(models.Model):
     Karyawan yang dinilai pada Periode tertentu.
     """
     periode = models.ForeignKey(Periode, on_delete=models.CASCADE, related_name='alternatif')
-    karyawan = models.ForeignKey(Karyawan, on_delete=models.CASCADE)
+    # PROTECT: karyawan yang sudah punya data periode tidak bisa terhapus.
+    karyawan = models.ForeignKey(Karyawan, on_delete=models.PROTECT)
     kode = models.CharField(max_length=20, blank=True, help_text="Kode alternatif, mis. A1, A2 (opsional, auto jika kosong)")
 
     class Meta:

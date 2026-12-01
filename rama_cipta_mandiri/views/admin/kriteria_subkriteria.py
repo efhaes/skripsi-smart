@@ -6,6 +6,7 @@ from django.db.models import ProtectedError
 from ...decorators import superuser_required
 from ...models import Kriteria, SubKriteria, Penilaian
 from ...forms import KriteriaForm, SubKriteriaForm
+from ..absensi_matching import validasi_range_subkriteria
 
 # ============================================================
 # KELOLA KRITERIA
@@ -82,6 +83,35 @@ def kriteria_delete(request, pk):
 # KELOLA SUBKRITERIA
 # ============================================================
 
+def _range_subkriteria_valid(form, subkriteria=None):
+    """
+    Validasi range_nilai (format, wajib diisi, tidak tumpang tindih) untuk
+    kriteria yang nilainya otomatis dari absensi. Dipanggil SETELAH
+    form.is_valid(). Kalau tidak valid, error ditempel ke form.
+    """
+    if 'range_nilai' not in form.fields:
+        return True
+
+    kriteria = (
+        form.cleaned_data.get('kriteria')
+        or getattr(form.instance, 'kriteria', None)
+    )
+    if kriteria is None:
+        return True
+
+    pesan = validasi_range_subkriteria(
+        kriteria,
+        form.cleaned_data.get('range_nilai'),
+        exclude_pk=subkriteria.pk if subkriteria else None,
+    )
+
+    if pesan:
+        form.add_error('range_nilai', pesan)
+        return False
+
+    return True
+
+
 @superuser_required
 def subkriteria_list(request):
     daftar_subkriteria = (
@@ -114,7 +144,7 @@ def subkriteria_create(request):
     if request.method == 'POST':
         form = SubKriteriaForm(request.POST)
 
-        if form.is_valid():
+        if form.is_valid() and _range_subkriteria_valid(form):
             form.save()
             messages.success(request, "Sub kriteria berhasil ditambahkan.")
             return redirect('subkriteria_list')
@@ -134,7 +164,7 @@ def subkriteria_update(request, pk):
     if request.method == 'POST':
         form = SubKriteriaForm(request.POST, instance=subkriteria)
 
-        if form.is_valid():
+        if form.is_valid() and _range_subkriteria_valid(form, subkriteria):
             form.save()
             messages.success(request, "Sub kriteria berhasil diperbarui.")
             return redirect('subkriteria_list')

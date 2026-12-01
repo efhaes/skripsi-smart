@@ -154,22 +154,24 @@ class PeriodeForm(forms.ModelForm):
         bulan = cleaned.get('bulan')
         tahun = cleaned.get('tahun')
 
-        if bulan and tahun:
+        # Pakai `is not None`, bukan `if bulan`: angka 0 bernilai False di Python,
+        # jadi bulan=0 / tahun=0 dulu lolos tanpa diperiksa.
+        if bulan is not None and not (1 <= bulan <= 12):
+            self.add_error('bulan', "Bulan harus antara 1 dan 12.")
+
+        if tahun is not None and not (2000 <= tahun <= 2100):
+            self.add_error('tahun', "Tahun harus antara 2000 dan 2100.")
+
+        # Cek duplikat hanya kalau bulan & tahun sudah valid.
+        if bulan is not None and tahun is not None and not self.errors:
             qs = Periode.objects.filter(bulan=bulan, tahun=tahun)
             if self.instance.pk:
                 qs = qs.exclude(pk=self.instance.pk)
             if qs.exists():
                 self.add_error('tahun', "Periode bulan & tahun ini sudah ada.")
-        
-        # Add server-side validation for month and year ranges
-        if bulan and not (1 <= bulan <= 12):
-            self.add_error('bulan', "Bulan harus antara 1 dan 12.")
-        
-        if tahun and not (2000 <= tahun <= 2100):
-            self.add_error('tahun', "Tahun harus antara 2000 dan 2100.")
-            
+
         return cleaned
-    
+
 class AbsensiForm(forms.ModelForm):
     class Meta:
         model = Absensi

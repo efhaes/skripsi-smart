@@ -1,0 +1,24 @@
+{% load static %}
+{% comment %}
+    Partial hero dashboard (dipakai admin & karyawan).
+
+    Parameter:
+      title      (wajib)   judul hero
+      subtitle   (wajib)   deskripsi singkat
+      eyebrow    (opsional) teks kecil di atas judul, default nama perusahaan
+      cta_label  (opsional) teks tombol
+      cta_url    (opsional) URL tombol, tombol hanya tampil kalau keduanya diisi
+
+    Variabel konteks `periode_penilaian` otomatis kebaca dari view.
+{% endcomment %}
+<section class="hero">
+    <div class="hero-body">
+        <span class="hero-eyebrow">{{ eyebrow|default:"PT. Rama Cipta Mandiri" }}</span>
+        <h1>{{ title }}</h1>
+        <p>{{ subtitle }}</p>
+    </div>
+
+    <div class="hero-media">
+        <img src="{% static 'img/gambar1.jpeg' %}" alt="" loading="lazy">
+    </div>
+</section>

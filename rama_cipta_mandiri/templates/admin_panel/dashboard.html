@@ -4,23 +4,8 @@
 {% block title %}Dashboard{% endblock %}
 
 {% block content %}
-<div class="page-header dashboard-page-header">
-    <div>
-        <h1>Dashboard Admin</h1>
-        <p>Ringkasan data dan proses penilaian kinerja karyawan menggunakan metode SMART.</p>
-    </div>
-
-    <div class="dashboard-period">
-        <span>Periode Penilaian</span>
-        <strong>
-            {% if periode_penilaian %}
-                {{ periode_penilaian }}
-            {% else %}
-                Belum ada periode
-            {% endif %}
-        </strong>
-    </div>
-</div>
+{% url 'penilaian_list' as penilaian_url %}
+{% include 'partials/hero.html' with title="Dashboard Admin" subtitle="Ringkasan data dan proses penilaian kinerja karyawan menggunakan metode SMART." cta_label="Buka Penilaian" cta_url=penilaian_url %}
 
 <!-- =========================================================
      RINGKASAN
@@ -456,5 +441,6 @@
 {% endblock %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/hero.css' %}">
 <link rel="stylesheet" href="{% static 'css/dashboard.css' %}">
 {% endblock %}

@@ -230,6 +230,10 @@
     white-space: nowrap;
 }
 
+.nilai-otomatis-box .absensi-sub {
+    margin-left: 4px;
+}
+
 .nilai-otomatis-box.kosong {
     background: #FFFBEB;
     border-color: #FDE68A;
@@ -421,15 +425,14 @@
                                     {% if not cell.ada_data_absensi %}
                                         <span class="nilai-otomatis-box kosong">Belum ada data absensi</span>
                                     {% elif cell.ada_data %}
-                                        <div class="nilai-otomatis-box nilai-{{ cell.nilai|floatformat:'0' }}">
-                                            <span class="absensi-jumlah">{{ cell.jumlah_hadir }} Hari/ </span>
-                                            <span class="absensi-sub">
-                                                {{ cell.subkriteria_nama }}
-                                            </span>
+                                        <div class="nilai-otomatis-box nilai-{{ cell.nilai|floatformat:'0' }}"
+                                             title="Hadir {{ cell.jumlah_hadir }} dari {{ cell.jumlah_hari_kerja }} hari kerja ({{ cell.jumlah_tidak_hadir }} hari tidak hadir)">
+                                            <span class="absensi-jumlah">Hadir {{ cell.jumlah_hadir }}/{{ cell.jumlah_hari_kerja }} hari</span>
+                                            <span class="absensi-sub">&middot; {{ cell.subkriteria_nama }}</span>
                                         </div>
                                     {% else %}
                                         <span class="nilai-otomatis-box kosong">
-                                            {{ cell.jumlah_tidak_hadir }} Hari (rentang belum tersedia)
+                                            Hadir {{ cell.jumlah_hadir }}/{{ cell.jumlah_hari_kerja }} hari (range belum tersedia)
                                         </span>
                                     {% endif %}
                                 {% else %}
@@ -461,7 +464,7 @@
 
         <div class="pagination">
             {% if page_obj.has_previous %}
-                <a href="?page={{ page_obj.previous_page_number }}" class="nav-link">&laquo; Previous</a>
+                <a href="?bulan={{ bulan_dipilih }}&tahun={{ tahun_dipilih }}&page={{ page_obj.previous_page_number }}" class="nav-link">&laquo; Previous</a>
             {% else %}
                 <span class="disabled">&laquo; Previous</span>
             {% endif %}
@@ -469,7 +472,7 @@
             <span>Halaman {{ page_obj.number }} dari {{ page_obj.paginator.num_pages }}</span>
 
             {% if page_obj.has_next %}
-                <a href="?page={{ page_obj.next_page_number }}" class="nav-link">Next &raquo;</a>
+                <a href="?bulan={{ bulan_dipilih }}&tahun={{ tahun_dipilih }}&page={{ page_obj.next_page_number }}" class="nav-link">Next &raquo;</a>
             {% else %}
                 <span class="disabled">Next &raquo;</span>
             {% endif %}

@@ -1,106 +1,95 @@
 {% extends 'base.html' %}
 {% load static %}
-{% block title %}Kelola Kriteria{% endblock %}
+{% block title %}Kelola karyawan{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/table_list.css' %}">
+<link rel="stylesheet" href="{% static 'css/karyawan_list.css' %}">
 {% endblock %}
 {% block content %}
 <div class="page-header-row">
     <div class="page-header">
-        <h1>Kelola Kriteria</h1>
-        <p>Master kriteria penilaian metode SMART.</p>
+        <h1>Kelola Karyawan</h1>
+        <p>Data master karyawan & akun login SPK.</p>
     </div>
-    <a href="{% url 'kriteria_create' %}" class="btn btn-primary">+ Tambah Kriteria</a>
+    <a href="{% url 'karyawan_create' %}" class="btn btn-primary">+ Tambah Karyawan</a>
 </div>
 
-<div class="card stat-card">
-    <div>
-        <div class="stat-label">Total Bobot Kriteria Aktif</div>
-        <div class="stat-value">{{ total_bobot_aktif }}%</div>
-    </div>
-    {% if bobot_valid %}
-        <span class="badge badge-sangat-baik">Valid — total 100%</span>
-    {% else %}
-        <span class="badge badge-sangat-kurang">Belum 100%, cek kembali bobotnya</span>
-    {% endif %}
-</div>
-
-<div class="card table-card">
-    <div class="table-scroll">
-        <table>
-            <thead>
-                <tr>
-                    <th style="width:36px;">Urutan</th>
-                    <th>Kode</th>
-                    <th>Nama Kriteria</th>
-                    <th>Bobot</th>
-                    <th>Tipe</th>
-                    <th>Status</th>
-                    <th style="width:150px;">Aksi</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for k in daftar_kriteria %}
-                <tr>
-                    <td>{{ k.urutan }}</td>
-                    <td><strong>{{ k.kode }}</strong></td>
-                    <td>{{ k.nama }}</td>
-                    <td>{{ k.bobot }}%</td>
-                    <td>
-                        {% if k.tipe == 'benefit' %}
-                            <span class="badge badge-baik">Benefit</span>
-                        {% else %}
-                            <span class="badge badge-cukup">Cost</span>
-                        {% endif %}
-                    </td>
-                    <td>
+<div class="card">
+    <table>
+        <thead>
+            <tr>
+                <th style="width:36px;">No</th>
+                <th>Nama</th>
+                <th>Jabatan</th>
+                <th>Akun Login</th>
+                <th>Status</th>
+                <th style="width:170px;">Aksi</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for k in daftar_karyawan %}
+            <tr>
+                <td>{{ forloop.counter }}</td>
+                <td>{{ k.nama }}</td>
+                <td>{{ k.get_jabatan_display|default:"-" }}</td>
+                <td>
+                    {% if k.user_id %}
+                        <span class="badge badge-baik">{{ k.user.username }}</span>
+                    {% else %}
+                        <span class="stat-hint">Belum ada akun</span>
+                    {% endif %}
+                </td>
+                <td>
+                    {% if k.aktif %}
+                        <span class="badge badge-sangat-baik">Aktif</span>
+                    {% else %}
+                        <span class="badge badge-kurang">Nonaktif</span>
+                    {% endif %}
+                </td>
+                <td>
+                    <div class="table-actions">
+                        <a href="{% url 'karyawan_update' k.pk %}" class="btn btn-outline btn-sm">Edit</a>
                         {% if k.aktif %}
-                            <span class="badge badge-sangat-baik">Aktif</span>
-                        {% else %}
-                            <span class="badge badge-kurang">Nonaktif</span>
+                        <button type="button"
+                                class="btn btn-danger btn-sm"
+                                onclick="openDeleteModal('{% url 'karyawan_delete' k.pk %}', '{{ k.nama|escapejs }}')">
+                            Nonaktifkan
+                        </button>
                         {% endif %}
-                    </td>
-                    <td>
-                        <div class="table-actions">
-                            <a href="{% url 'kriteria_update' k.pk %}" class="btn btn-outline">Edit</a>
-                            <button type="button"
-                                    class="btn btn-danger"
-                                    onclick="openDeleteModal('{% url 'kriteria_delete' k.pk %}', '{{ k.nama|escapejs }}')">
-                                Hapus
-                            </button>
-                        </div>
-                    </td>
-                </tr>
-                {% empty %}
-                <tr>
-                    <td colspan="7">
-                        <div class="table-empty">Belum ada data kriteria.</div>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
+                    </div>
+                </td>
+            </tr>
+            {% empty %}
+            <tr>
+                <td colspan="6" style="text-align:center; color:var(--ink-600); padding:24px;">
+                    Belum ada data karyawan.
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
 </div>
 
-<!-- MODAL HAPUS -->
+<!-- MODAL NONAKTIFKAN -->
 <div class="modal-overlay" id="deleteModal">
     <div class="modal-box">
-        <h3>Hapus Kriteria?</h3>
-        <p>Yakin ingin menghapus <strong id="deleteModalNama"></strong>? Jika kriteria ini sudah punya data penilaian, sistem akan menolak dan minta kamu menonaktifkan saja.</p>
+        <h3>Nonaktifkan Karyawan?</h3>
+        <p>
+            <strong id="deleteModalNama"></strong> akan dinonaktifkan dan akun loginnya
+            (jika ada) tidak bisa dipakai masuk. Data absensi, penilaian, dan hasil SMART
+            <strong>tetap tersimpan</strong>. Untuk mengaktifkan kembali, buka halaman Edit
+            lalu centang "Aktif".
+        </p>
         <form method="post" id="deleteModalForm">
             {% csrf_token %}
             <div class="modal-actions">
                 <button type="button" class="btn btn-outline" onclick="closeDeleteModal()">Batal</button>
-                <button type="submit" class="btn btn-danger">Ya, Hapus</button>
+                <button type="submit" class="btn btn-danger">Ya, Nonaktifkan</button>
             </div>
         </form>
     </div>
 </div>
 {% endblock %}
-
-
 
 {% block extra_js %}
 <script>
